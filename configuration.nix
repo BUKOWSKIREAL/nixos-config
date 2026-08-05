@@ -7,6 +7,11 @@
   boot.loader.systemd-boot.enable = true;
   boot.loader.efi.canTouchEfiVariables = true;
 
+  # /boot 只有 1022M。每个带新内核的世代都要往里塞一份 kernel+initrd(~100M),
+  # 按这个 rebuild 频率不设上限迟早撑爆。注意这只限制引导菜单里的条目数,
+  # 不删世代本身 —— 删世代是上面 nix.gc 的活。
+  boot.loader.systemd-boot.configurationLimit = 10;
+
   networking.hostName = "nixos";
   networking.networkmanager.enable = true;
 
@@ -36,6 +41,14 @@
       qt6Packages.fcitx5-chinese-addons  # 拼音、双拼、五笔等中文引擎
       fcitx5-gtk                         # GTK 程序输入支持
     ];
+
+    # XWayland 上报的物理尺寸是假的(4608x2592 @ 1219x685mm, 算出来 96 DPI),
+    # 而 niri 输出实际 Scale=2。classicui 的 XCB 后端默认按 XRandR 那份假尺寸
+    # 算 DPI, 于是 X11 客户端(目前只有微信)里的候选框只有应有大小的一半。
+    # 关掉它, 改读 xwayland-hidpi-fcitx5 服务设的 Xft.dpi=192。
+    # 只影响 XCB 后端; Wayland 后端走 ForceWaylandDPI/EnableFractionalScale,
+    # 所以原生 Wayland 程序里的候选框大小不受这一项影响。
+    fcitx5.settings.addons.classicui.globalSection.PerScreenDPI = "False";
   };
 
   # 会话是纯 Wayland(niri), 但 SDDM 默认跑在 X11 上, 会让一个完整的 Xorg
@@ -57,6 +70,77 @@
   services.gnome.gnome-keyring.enable = true;
 
   programs.niri.enable = true;
+
+  # ====== XWayland: HiDPI + 让 fcitx5 真正连上 X ======
+  # 症状: 微信(flatpak, 跑在 XWayland 上)能打出中文, 但看不到候选框。
+  # 两个独立成因叠在一起:
+  #
+  # 1) 候选框根本不出现 —— 一个启动竞态, fcitx5 每次都输
+  #    niri 的 xwayland-satellite 是 socket 激活、按需拉起的; fcitx5 由 XDG
+  #    autostart 启动(单元 app-org.fcitx.Fcitx5@autostart.service, 生成自
+  #    /run/current-system/sw/etc/xdg/autostart/org.fcitx.Fcitx5.desktop)。
+  #    两者都只声明 After=graphical-session.target, 彼此没有先后约束。
+  #    fcitx5 的 XCB 后端一旦连不上就永久放弃、不重试, 于是从不注册
+  #    x11:$DISPLAY 这个 display, XIM_SERVERS 也不会出现在 root window 上。
+  #
+  #    而微信 4.x 不走 GTK/Qt/XIM 任何一条常规通路 —— 它自己实现了 fcitx 的
+  #    DBus 客户端(二进制里能翻出 CreateInputContext / org.fcitx.Fcitx.
+  #    InputMethod1 / "x11:" / "wayland:" / XDG_SESSION_TYPE 这些字符串),
+  #    按环境拼出 "x11:$DISPLAY" 上报。fcitx5 查无此 display, 该输入上下文
+  #    就落在所有 focus group 之外, classicui 选不出绘制后端 -> 候选框无处可画。
+  #    但按键处理和上屏走 DBus 直连、不经过 classicui, 所以表现成
+  #    "中文能打出来, 就是看不见候选框"。改 GTK_IM_MODULE/QT_IM_MODULE/
+  #    XMODIFIERS 对它全是空转, 问题压根不在那一层。
+  #
+  # 2) 候选框出来了但只有一半大 —— 见上面 classicui.PerScreenDPI 的注释。
+  #
+  # 下面这个 oneshot 排在 fcitx5 之前: 先主动连一次 X(这一下本身就会触发 niri
+  # 把 xwayland-satellite 拉起来), 等它真能应答之后设好 Xft.dpi, 再放 fcitx5
+  # 启动 —— 这次它就连得上了。
+  #
+  # 已知局限: 只在会话启动时跑一次。如果 xwayland-satellite 中途重启, Xft.dpi
+  # 和 fcitx5 的 X 连接都会一起丢, 需要手动 `systemctl --user restart
+  # xwayland-hidpi-fcitx5`。
+  systemd.user.services.xwayland-hidpi-fcitx5 = {
+    description = "XWayland HiDPI 与 fcitx5 接入 (须在 XWayland 就绪后)";
+    wantedBy = [ "graphical-session.target" ];
+    after = [ "graphical-session.target" ];
+    partOf = [ "graphical-session.target" ];
+    before = [ "app-org.fcitx.Fcitx5@autostart.service" ];
+    path = with pkgs; [ xorg.xrdb coreutils ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      # DISPLAY 正常由 niri 导出到 systemd user 环境; 兜底从 socket 名反推
+      if [ -z "''${DISPLAY:-}" ]; then
+        for s in /tmp/.X11-unix/X*; do
+          [ -e "$s" ] || continue
+          export DISPLAY=":''${s##*/X}"
+          break
+        done
+      fi
+      if [ -z "''${DISPLAY:-}" ]; then
+        echo "没有 DISPLAY, 这个会话没有 XWayland, 跳过"
+        exit 0
+      fi
+
+      # 连一次 X。satellite 是冷启动, 给它最多 ~10s 应答。
+      for _ in $(seq 1 50); do
+        xrdb -query >/dev/null 2>&1 && break
+        sleep 0.2
+      done
+      if ! xrdb -query >/dev/null 2>&1; then
+        echo "XWayland ($DISPLAY) 起不来, 跳过"
+        exit 0
+      fi
+
+      # 96 * niri 输出 Scale(2) = 192。换屏幕或改缩放时这里要跟着改。
+      echo "Xft.dpi: 192" | xrdb -merge
+      echo "已在 $DISPLAY 上设 Xft.dpi=192"
+    '';
+  };
 
   # Qt 程序的主题: Plasma 走后没人管 Qt 外观了, 交给 qt5ct/qt6ct
   # (选项名叫 "qt5ct", 但它同时装 qt5ct 和 qt6ct, 正好对上已有的 ~/.config/qt{5,6}ct)
@@ -212,11 +296,21 @@
     keep-outputs = false;
   };
 
-  # store 自动瘦身: 每周清理 + 硬链接去重; 盘剩不到 2G 时自动 GC 到 8G
+  # store 自动瘦身: 定期清理 + 硬链接去重; 盘剩不到 2G 时自动 GC 到 8G
+  #
+  # 原来是 weekly + 14d, 等于没开: 一天就能 rebuild 十几次(2026-08-04 当天堆了
+  # 16 个世代), 全都不满 14 天, 每周那次清理一个也删不掉。实测 store 涨到 19G,
+  # 而当前真正需要的闭包只有 8.3G —— 10.7G 全是旧世代和 dead path 占着。
+  #
+  # 改成 daily + 3d 的滚动窗口。同一天内的世代彼此共享几乎全部 store path,
+  # 留几十个也不占地方; 真正吃盘的是 flake.lock 一更新就换一整套 nixpkgs 闭包,
+  # 3 天窗口正好把这种切换的代价兜住。
+  # 代价: 超过 3 天的世代回不去了。但配置本身在 git 里, 回退走
+  # `git checkout <rev> && nixos-rebuild switch --flake .` 更可靠。
   nix.gc = {
     automatic = true;
-    dates = "weekly";
-    options = "--delete-older-than 14d";
+    dates = "daily";
+    options = "--delete-older-than 3d";
   };
   nix.optimise.automatic = true;
   nix.extraOptions = ''
