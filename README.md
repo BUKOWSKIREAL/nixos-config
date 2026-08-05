@@ -57,6 +57,23 @@ nix search nixpkgs 关键词   # 搜包
 这几个命令用的是 `flake.lock` 锁定的同一份 nixpkgs（靠 flake.nix 里的
 `nix.registry` 设置），不会另外下载一份。
 
+## 应用管理：nix-apps
+
+`systemPackages` 里的包靠 `tools/nix-apps/` 的小 TUI 管理——看装了什么、
+哪些能升级、一键删：
+
+```bash
+nix-apps               # 交互界面: tab 多选, ctrl-r 删除选中, ctrl-u 全部升级, enter 详情
+nix-apps list          # 列出声明的应用与版本
+nix-apps outdated      # 对比上游 nixos-unstable, 哪些包有新版本
+nix-apps remove 包名   # 删除: 改 configuration.nix + rebuild(有备份和语法校验)
+nix-apps upgrade       # nix flake update + rebuild
+```
+
+删除/升级都会真改本仓库并 rebuild，完成后照仓库规则提交（工具自己不 commit）。
+桌面核心组件（noctalia/niri/waybar 等）在保护名单里，删除要手输 `yes`。
+版本对比结果有缓存，TUI 打开时后台刷新，不用干等。
+
 ## 微信输入法踩坑记录（2026-08-05 修）
 
 症状：能打出中文但看不到候选框，或候选框只有一半大。折腾了一阵子，

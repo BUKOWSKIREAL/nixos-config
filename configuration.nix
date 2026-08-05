@@ -264,6 +264,7 @@
     pavucontrol            # 音频设备切换与逐应用混音
     nwg-look               # GTK 主题/图标/光标/字体
     mission-center         # 系统监视器(替代 ksysguard)
+    (pkgs.callPackage ./tools/nix-apps { })  # nix-apps: 应用管理 TUI(本仓库 tools/)
   ];
 
   services.openssh = {

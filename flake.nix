@@ -7,7 +7,13 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   };
 
-  outputs = { self, nixpkgs, ... }@inputs: {
+  outputs = { self, nixpkgs, ... }@inputs:
+    let
+      # 与 hardware-configuration.nix 里的 nixpkgs.hostPlatform 一致
+      system = "aarch64-linux";
+      pkgs = nixpkgs.legacyPackages.${system};
+    in
+    {
     # 主机名必须和 configuration.nix 里的 networking.hostName 一致,
     # 这样 `nixos-rebuild switch --flake .` 不带 #name 也能自动匹配。
     nixosConfigurations.nixos = nixpkgs.lib.nixosSystem {
@@ -28,5 +34,9 @@
         }
       ];
     };
+
+    # 应用管理 TUI(本地冒烟: nix build .#nix-apps && ./result/bin/nix-apps)
+    # 正式入口在 configuration.nix 的 systemPackages 里
+    packages.${system}.nix-apps = pkgs.callPackage ./tools/nix-apps { };
   };
 }
