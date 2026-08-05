@@ -39,7 +39,7 @@ declared_attrs() {
       '
 }
 
-config_md5() { md5sum "$REPO/configuration.nix" | cut -d' ' -f1; }
+config_md5() { cat "$REPO/configuration.nix" "$REPO/flake.lock" | md5sum | cut -d' ' -f1; }
 
 # 取缓存目录里匹配 glob 的最新文件(按 mtime)
 newest_cache() {
