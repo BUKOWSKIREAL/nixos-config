@@ -241,6 +241,7 @@
     brightnessctl
     wlsunset
     claude-code      # Claude Code CLI
+    gh               # GitHub CLI
     rofi             # Pinepuccin rice 启动器
     zed-editor       # 编辑器; 可执行文件叫 zeditor 不是 zed
                      # (官方 install.sh 装的通用二进制在 NixOS 上跑不起来, 已删)

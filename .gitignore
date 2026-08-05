@@ -1,3 +1,6 @@
 # nixos-rebuild build / nix build 产生的软链接
 result
 result-*
+
+# 本地工具会话数据
+.qoder/
