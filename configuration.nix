@@ -359,6 +359,9 @@
     SystemMaxFileSize=50M
   '';
 
+  # 让 qoderclicn 等按通用 Linux 环境编译的动态链接二进制可以运行。
+  programs.nix-ld.enable = true;
+
   # ====== 新增:Flatpak(装 Zen Browser 等) ======
   services.flatpak.enable = true;
   xdg.portal = {
