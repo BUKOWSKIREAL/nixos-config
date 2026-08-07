@@ -98,22 +98,18 @@
   # 把 xwayland-satellite 拉起来), 等它真能应答之后设好 Xft.dpi, 再放 fcitx5
   # 启动 —— 这次它就连得上了。
   #
-  # 已知局限: 只在会话启动时跑一次。如果 xwayland-satellite 中途重启, Xft.dpi
-  # 和 fcitx5 的 X 连接都会一起丢, 需要手动 `systemctl --user restart
-  # xwayland-hidpi-fcitx5`。
   systemd.user.services.xwayland-hidpi-fcitx5 = {
     description = "XWayland HiDPI 与 fcitx5 接入 (须在 XWayland 就绪后)";
     wantedBy = [ "graphical-session.target" ];
     after = [ "graphical-session.target" ];
     partOf = [ "graphical-session.target" ];
     before = [ "app-org.fcitx.Fcitx5@autostart.service" ];
-    path = with pkgs; [ xorg.xrdb coreutils ];
+    path = with pkgs; [ xrdb coreutils ];
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
     };
     script = ''
-      # DISPLAY 正常由 niri 导出到 systemd user 环境; 兜底从 socket 名反推
       if [ -z "''${DISPLAY:-}" ]; then
         for s in /tmp/.X11-unix/X*; do
           [ -e "$s" ] || continue
@@ -125,8 +121,6 @@
         echo "没有 DISPLAY, 这个会话没有 XWayland, 跳过"
         exit 0
       fi
-
-      # 连一次 X。satellite 是冷启动, 给它最多 ~10s 应答。
       for _ in $(seq 1 50); do
         xrdb -query >/dev/null 2>&1 && break
         sleep 0.2
@@ -135,10 +129,48 @@
         echo "XWayland ($DISPLAY) 起不来, 跳过"
         exit 0
       fi
-
-      # 96 * niri 输出 Scale(2) = 192。换屏幕或改缩放时这里要跟着改。
       echo "Xft.dpi: 192" | xrdb -merge
       echo "已在 $DISPLAY 上设 Xft.dpi=192"
+    '';
+  };
+
+  systemd.user.services.xwayland-fcitx-watch = {
+    description = "监控 XWayland 重启并自动重连 fcitx5 / 恢复 HiDPI";
+    wantedBy = [ "graphical-session.target" ];
+    after = [ "graphical-session.target" ];
+    partOf = [ "graphical-session.target" ];
+    path = with pkgs; [ xrdb coreutils procps fcitx5 dbus ];
+    serviceConfig = {
+      Type = "simple";
+      Restart = "always";
+      RestartSec = 3;
+    };
+    script = ''
+      set -o pipefail
+      if [ -z "''${DISPLAY:-}" ]; then
+        for s in /tmp/.X11-unix/X*; do
+          [ -e "$s" ] || continue
+          export DISPLAY=":''${s##*/X}"
+          break
+        done
+      fi
+      [ -n "''${DISPLAY:-}" ] || { echo "无 DISPLAY, 等待 10s"; sleep 10; exec "$0"; }
+      echo "[watch] 监控 $DISPLAY / fcitx5 X11 连接"
+      while true; do
+        sleep 2
+        if ! xrdb -query >/dev/null 2>&1; then
+          continue
+        fi
+        if busctl --user call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 DebugInfo 2>/dev/null | grep -q 'Group \[x11:'; then
+          :
+        else
+          echo "[watch] 检测到 fcitx5 X11 连接丢失 ($DISPLAY), 执行 fcitx5-remote -x"
+          fcitx5-remote -x 2>&1 || true
+          sleep 0.5
+          echo "Xft.dpi: 192" | xrdb -merge 2>&1 || true
+          echo "[watch] 已重连, 候选框应已恢复; 如微信仍不显示, 请重新聚焦微信窗口或重启微信"
+        fi
+      done
     '';
   };
 
