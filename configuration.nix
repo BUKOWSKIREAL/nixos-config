@@ -48,7 +48,10 @@
     # 关掉它, 改读 xwayland-hidpi-fcitx5 服务设的 Xft.dpi=192。
     # 只影响 XCB 后端; Wayland 后端走 ForceWaylandDPI/EnableFractionalScale,
     # 所以原生 Wayland 程序里的候选框大小不受这一项影响。
-    fcitx5.settings.addons.classicui.globalSection.PerScreenDPI = "False";
+    fcitx5.settings.addons.classicui.globalSection = {
+      PerScreenDPI = "False";
+      Font = "Noto Sans CJK SC 13";
+    };
   };
 
   # 会话是纯 Wayland(niri), 但 SDDM 默认跑在 X11 上, 会让一个完整的 Xorg
