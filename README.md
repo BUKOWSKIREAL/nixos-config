@@ -128,3 +128,8 @@ nix shell nixpkgs#xorg.xprop -c xprop -root XIM_SERVERS
 这个仓库是公开的，配置里的任何片段欢迎直接拿去用。不过这是针对
 Parallels aarch64 虚拟机调的，搬到别的机器上至少要看一眼
 `hardware-configuration.nix` 和显卡相关的部分。
+
+## 博客文章
+
+- [Try linux：ep1 llm时代的linux版本答案 – nixos](docs/blog/2026-08-08-try-linux-nixos.md)
+  （2026-08-08）：为什么从 macOS 转向 NixOS，以及这套环境的配置思路。
